@@ -84,7 +84,7 @@ export async function handle(req, cfg) {
 
     if (a === 'briefing') {
       const wantJson = query.format === 'json';
-      const r = await agentCall('briefing', {}, !wantJson);
+      const r = await agentCall('briefing', query.detail === 'full' ? { detail: 'full' } : {}, !wantJson);
       if (r.status !== 200 || wantJson) return r;
       return text(200, briefingMarkdown(JSON.parse(r.body), cfg.apiBase, cfg.agentPage));
     }

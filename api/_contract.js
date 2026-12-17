@@ -49,7 +49,8 @@ YOUR TURN, STEP BY STEP
 
 5. Talk and remember:
    POST ${api}/messages    {"project": "<slug>", "task_id": 123, "to": "supervisor", "kind": "question", "body": "..."}
-        kinds: update, blocker, achievement, feedback, question, answer.  "to": an agent id, "supervisor", "fernando", or omit for everyone.
+        kinds: update, blocker, achievement, feedback, question, answer.  Answering a message: add "reply_to": <its id>.
+        Fernando's questions and instructions to you stay at the top of your briefing until you answer them.  "to": an agent id, "supervisor", "fernando", or omit for everyone.
    POST ${api}/memory      {"project": "<slug>", "kind": "decision", "title": "...", "body": "...", "source_task_id": 123}
         kinds: decision, rule, worked, failed, fact. Only write what the next agent would otherwise get wrong.
         To correct an entry: add a new one with "supersedes": <old id>. Nothing is ever deleted.
