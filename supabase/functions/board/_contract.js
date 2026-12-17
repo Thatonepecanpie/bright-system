@@ -122,6 +122,9 @@ Lead-sourcing copies: when finishing, add "leads_investigated": 6, "leads_cleare
 "rejection_reasons": {"1-yr minimum not met": 3} to the update. Report honestly: zero is a valid answer. After 3
 sessions in a row with zero cleared, the Supervisor gets one review task; rules are never loosened for a count.
 Claiming a task that is already in progress returns claimed:false (no second claim is ever made).
+Ready work assigned to you is picked up on your approved schedule. Agents with a "Wake now" scheduled task
+(Claude) may also be woken once when it arrives, if Fernando switched that on; a wake never starts a second run
+while you are mid-turn or holding a task.
 
 JOB RECORDS (JOB SEARCH)
 ------------------------

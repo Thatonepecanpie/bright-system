@@ -184,6 +184,23 @@ function refusedWrite(data) {
   return data;
 }
 
+// Ready work for an agent with a "Wake now" scheduled task: only when Fernando switched auto-wake on, only on
+// claude.ai (the only place that can fire it), one agent at a time, and never twice (the board marks it sent first).
+let wakeBusy = false;
+async function fireDueWakes() {
+  const w = state.snap && state.snap.wakes;
+  if (wakeBusy || !w || !w.auto_wake || !window.BOARD_WAKE || !(w.due || []).length) return;
+  wakeBusy = true;
+  try {
+    for (const d of w.due) {
+      const ok = await api('wake_sent', { id: d.id }).catch(() => null);
+      if (!ok || !ok.fire) continue;
+      try { await window.BOARD_WAKE(d.wake_trigger_id, d.text); flash(`Woke ${d.agent} for ${d.task}.`); }
+      catch (e) { flash(`Couldn't wake ${d.agent}: ${e.message}. It will take ${d.task} on its next scheduled turn.`); }
+    }
+  } finally { wakeBusy = false; }
+}
+
 async function load(quiet = false) {
   try {
     const prev = state.snap;
@@ -191,6 +208,7 @@ async function load(quiet = false) {
     $('#synced').textContent = 'synced ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     render();
     syncSchedules();
+    fireDueWakes();
     if (prev) showReplies(prev, state.snap);
     if (prev) celebrateFinished(prev, state.snap);
     else {
@@ -705,6 +723,7 @@ function viewSettings() {
       <p class="small muted">Runs inside the database every 10 minutes, and right after you create a task. No AI calls, so it costs nothing.</p>
       <label class="inline"><input type="checkbox" id="mgr-route"${(state.snap.manager || {}).settings && state.snap.manager.settings.auto_route === false ? '' : ' checked'}> Route open work to the best-suited free agent, and move work stuck with an agent who is away</label>
       <label class="inline"><input type="checkbox" id="mgr-effort"${(state.snap.manager || {}).settings && state.snap.manager.settings.auto_effort === false ? '' : ' checked'}> Suggest faster or slower schedules from each agent's workload (you approve each one)</label>
+      <label class="inline"><input type="checkbox" id="mgr-wake"${state.snap.wakes && state.snap.wakes.auto_wake ? ' checked' : ''}> Wake an agent that has a "Wake now" scheduled task when Ready work is assigned to it (only while this page is open on claude.ai; at most once per 30 minutes per agent; uses your plan's usage). Others pick it up on their approved schedule.</label>
       <div class="actions"><button class="btn" id="save-manager">Save</button><button class="btn" id="run-manager">Run now</button></div></div>
     <div class="panel"><h2>Sweep</h2>
       <p class="small muted">Runs inside the database every 5 minutes: returns stale tasks to Ready, flags duplicates, orphans and long-blocked tasks, and escalates tasks that stay blocked too long to you.</p>
@@ -1412,7 +1431,10 @@ document.addEventListener('click', async (ev) => {
     return act(() => api('run_manager')).then((r) => flash(`🧭 Floor Manager: ${r.routed} routed, ${r.rerouted} moved, ${r.schedule_suggestions} schedule suggestion${r.schedule_suggestions === 1 ? '' : 's'}.`)).catch(() => {});
   }
   if (el.id === 'save-manager') {
-    return act(() => api('save_manager', { auto_route: $('#mgr-route').checked, auto_effort: $('#mgr-effort').checked }), 'Floor Manager settings saved.').catch(() => {});
+    return act(async () => {
+      await api('save_manager', { auto_route: $('#mgr-route').checked, auto_effort: $('#mgr-effort').checked });
+      return api('set_auto_wake', { on: $('#mgr-wake') ? $('#mgr-wake').checked : false });
+    }, 'Floor Manager settings saved.').catch(() => {});
   }
   if (d.vaultEdit) return credDialog(d.vaultEdit);
   if (d.vaultReveal) return revealCred(d.vaultReveal);

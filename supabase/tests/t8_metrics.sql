@@ -1,4 +1,6 @@
 \set QUIET on
+-- Start clean: earlier test files may leave agent-a holding a task.
+update board.tasks set status = 'ready', owner = null where owner in ('agent-a','agent-b') and status = 'in_progress';
 insert into board.projects (slug, name) values ('job-search','Job search') on conflict do nothing;
 insert into board.agents (id, display_name, platform) values ('agent-s','Supervisor','test') on conflict do nothing;
 update board.projects set supervisor = 'agent-s' where slug = 'job-search';
