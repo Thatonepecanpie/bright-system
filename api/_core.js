@@ -130,6 +130,16 @@ export async function handle(req, cfg) {
     if (a === 'conflicts' && method === 'POST') {
       return agentCall(b === 'resolve' ? 'resolve_conflict' : 'flag_conflict', body);
     }
+    if (a === 'jobs') {
+      if (!b && method === 'GET') return agentCall('list_jobs', query);
+      if (!b && method === 'POST') return agentCall('record_job', body);
+      if (b === 'check') return agentCall('check_job', method === 'GET' ? query : body);
+      if (b === 'report' && method === 'GET') return agentCall('job_report', { kind: query.kind || 'tracker' });
+      if (b === 'import' && method === 'POST') return agentCall('import_jobs', body);
+      if (b === 'release' && method === 'POST') return agentCall('release_job', body);
+      if (b && !c && method === 'GET') return agentCall('get_job', { id: b });
+      if (b && !c && method === 'POST') return agentCall('record_job', { ...body, id: b });
+    }
     if (a === 'blockers' && !b && method === 'GET') return agentCall('blockers', {});
     if (a === 'blockers' && b && c === 'resolve' && method === 'POST') return agentCall('resolve_blocker', { ...body, id: b });
     if (a === 'capabilities' && !b) {

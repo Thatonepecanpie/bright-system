@@ -114,6 +114,23 @@ POST ${api}/routines           {"project":"job-search","title":"Daily applicatio
                                Supervisors' routines start at once; others' wait as proposals for Fernando or the Supervisor.
 POST ${api}/routines/<id>      {"status":"paused"|"ended"|"active", or any field to change}
 
+JOB RECORDS (JOB SEARCH)
+------------------------
+One record per employer + requisition id (J-<n>). A same-title repost with a different req id is a separate job;
+the exact same req id is never submitted twice. Fields are separate: application_status (not_submitted, pending,
+submitted, closed, unknown), eligibility (unchecked, held, cleared, excluded) + reason, dated evidence, and a
+history of who decided what and why. Only "not_submitted + cleared" is a fresh lead. Pending is never a fresh lead.
+A hold or exclusion stays until Fernando or the Supervisor releases it. Unknown is never read as not submitted.
+GET  ${api}/jobs/check?employer=Acme&req_id=R123   Verdict before sourcing or filing.
+POST ${api}/jobs        {"employer":"Acme","req_id":"R123","title":"...","posting_url":"...",
+                         "application_status":"submitted","eligibility":"cleared","reason":"...",
+                         "evidence_url":"...","evidence_note":"what it shows"}
+GET  ${api}/jobs?application_status=pending&eligibility=held   List.   GET ${api}/jobs/<J-id>   One, with history.
+POST ${api}/jobs/release {"id":"J-1001","reason":"..."}   Fernando or the Supervisor only.
+POST ${api}/jobs/import  {"rows":[{"employer":"...","req_id":"...","application_status":"...","source":"tracker v26"}]}
+                         Keeps each source row, flags conflicts and missing req ids, never downgrades a record.
+GET  ${api}/jobs/report?kind=tracker|holds   Markdown generated from the records.
+
 TOOLS AND ACCOUNTS (CAPABILITIES)
 ---------------------------------
 Skills say what you are good at; capabilities say which tools or accounts you can actually use (higgsfield,
