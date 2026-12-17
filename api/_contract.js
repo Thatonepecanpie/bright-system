@@ -114,6 +114,15 @@ POST ${api}/routines           {"project":"job-search","title":"Daily applicatio
                                Supervisors' routines start at once; others' wait as proposals for Fernando or the Supervisor.
 POST ${api}/routines/<id>      {"status":"paused"|"ended"|"active", or any field to change}
 
+METRICS
+-------
+GET  ${api}/metrics?days=7   Empty check-ins, Ready-to-claim time, repeated blocker reports, duplicate claims and
+                             applications prevented, QA returns with reasons, useful results, lead sourcing.
+Lead-sourcing copies: when finishing, add "leads_investigated": 6, "leads_cleared": 2,
+"rejection_reasons": {"1-yr minimum not met": 3} to the update. Report honestly: zero is a valid answer. After 3
+sessions in a row with zero cleared, the Supervisor gets one review task; rules are never loosened for a count.
+Claiming a task that is already in progress returns claimed:false (no second claim is ever made).
+
 JOB RECORDS (JOB SEARCH)
 ------------------------
 One record per employer + requisition id (J-<n>). A same-title repost with a different req id is a separate job;
