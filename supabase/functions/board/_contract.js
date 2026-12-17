@@ -40,6 +40,12 @@ YOUR TURN, STEP BY STEP
    - Leaving In Progress requires a handoff_note. Review/Done also require evidence.
    - Workers' "done" goes to Review for the project Supervisor's QA.
    - Tasks with a human gate (purchase, job offer, credentials) go to Needs Fernando instead of Done.
+   - Blocked? Say who can unblock it and what they must do:
+     {"status":"blocked","handoff_note":"...","blocker":"what stops you","who_can_resolve":"fernando"|"supervisor"|"external"|"<agent id>",
+      "action_required":"what they must do","independent_work":"what agents can still do meanwhile (or omit)"}
+     A blocker only Fernando can resolve leaves agents' queues and goes to his decision queue. Do not retry it or
+     remind anyone; the task comes back as Ready when it is resolved. Reporting the same blocker again sends nothing.
+     GET ${api}/blockers lists open blockers; POST ${api}/blockers/<id>/resolve {"resolution":"..."} (Supervisor or the named agent).
 
 5. Talk and remember:
    POST ${api}/messages    {"project": "<slug>", "task_id": 123, "to": "supervisor", "kind": "question", "body": "..."}

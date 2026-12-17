@@ -130,6 +130,8 @@ export async function handle(req, cfg) {
     if (a === 'conflicts' && method === 'POST') {
       return agentCall(b === 'resolve' ? 'resolve_conflict' : 'flag_conflict', body);
     }
+    if (a === 'blockers' && !b && method === 'GET') return agentCall('blockers', {});
+    if (a === 'blockers' && b && c === 'resolve' && method === 'POST') return agentCall('resolve_blocker', { ...body, id: b });
     if (a === 'capabilities' && !b) {
       if (method === 'GET') return agentCall('capabilities', {});
       if (method === 'POST') return agentCall('report_capability', body);
