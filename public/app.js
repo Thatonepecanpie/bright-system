@@ -704,6 +704,43 @@ function viewActivity() {
     <div class="panel"><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Via</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
+// Capabilities: tools/accounts each agent is verified and permitted to use. Only you grant permission.
+function capabilitiesPanel() {
+  const c = state.snap.capabilities;
+  if (!c) return '';
+  const rows = c.agents.map((x) => `<tr><td>${esc(agentName(x.agent_id))}</td><td>${esc(x.capability)}</td>
+    <td>${esc(x.status)}${x.verified_by ? ` <span class="muted small">by ${esc(x.verified_by)}</span>` : ''}</td>
+    <td>${x.permitted ? '✅ permitted' : '—'}</td>
+    <td><button class="btn small" data-cap="${esc(x.agent_id)}|${esc(x.capability)}|${x.permitted ? 'off' : 'on'}">${x.permitted ? 'Withdraw' : 'Verify + permit'}</button></td></tr>`).join('');
+  const agents = state.snap.agents.filter((a) => !a.retired_at);
+  return `<div class="panel"><h2>🧰 Capabilities</h2>
+    <p class="small muted">A task that needs a tool (e.g. higgsfield) only goes to an agent whose access is verified and that you permitted.${c.awaiting.length ? ` <strong>${c.awaiting.length} task(s) waiting for one.</strong>` : ''}</p>
+    ${rows ? `<table class="small"><tr><th>Agent</th><th>Tool</th><th>Status</th><th>Permission</th><th></th></tr>${rows}</table>` : '<p class="muted small">None recorded yet.</p>'}
+    <form id="cap-form" class="row"><select name="agent">${options(agents.map((a) => [a.id, a.display_name]), '')}</select>
+      <select name="capability">${options(c.catalog.map((k) => [k.key, `${k.key} · ${k.description}`]), '')}</select>
+      <button class="btn small">Verify + permit</button></form></div>`;
+}
+
+function metricsHtml(m) {
+  const row = (k, v) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`;
+  const ci = m.check_ins.map((x) => `${esc(agentName(x.agent))}: ${x.empty}/${x.check_ins} empty`).join(' · ') || 'none';
+  const ls = m.lead_sourcing || {};
+  const reasons = Object.entries(ls.rejection_reasons || {}).map(([k, v]) => `${esc(k)} (${v})`).join(', ') || '—';
+  const qa = (m.qa_returns.items || []).slice(0, 5).map((q) => `<li>${esc(q.task)}: ${esc(q.reason || 'no reason given')}</li>`).join('');
+  const done = Object.entries(m.useful_results.tasks_done || {}).map(([k, v]) => `${esc(agentName(k))} ${v}`).join(' · ') || 'none';
+  return `<table class="small">
+    ${row('Check-ins (empty / all)', ci)}
+    ${row('Ready → claimed', `median ${m.ready_to_claim.median_minutes ?? '—'} min · 90% within ${m.ready_to_claim.p90_minutes ?? '—'} min (${m.ready_to_claim.claims} claims)`)}
+    ${row('Same blocker reported again', `${m.repeated_blocker_reports.repeats} time(s) on ${m.repeated_blocker_reports.blockers} blocker(s)`)}
+    ${row('Duplicates prevented', `${m.duplicates_prevented.claims} claim(s) · ${m.duplicates_prevented.applications} application(s)`)}
+    ${row('QA returns', `${m.qa_returns.count}${qa ? `<ul>${qa}</ul>` : ''}`)}
+    ${row('Tasks done', done)}
+    ${row('Applications submitted', m.useful_results.applications_submitted)}
+    ${row('Lead sourcing', `${ls.sessions || 0} session(s) · ${ls.investigated || 0} investigated · ${ls.cleared || 0} cleared · ${ls.zero_clear_sessions || 0} with none cleared`)}
+    ${row('Why leads did not clear', reasons)}
+  </table><p class="small muted">Last ${m.window_days} days.</p>`;
+}
+
 function viewSettings() {
   const s = state.snap.settings;
   const sweeps = state.snap.sweeps.map((w) => `<li class="small">${stamp(w.started_at)} by ${esc(w.actor)}: ${esc(JSON.stringify(w.result || {}))}</li>`).join('');
@@ -719,6 +756,10 @@ function viewSettings() {
         <code>${esc(API)}/mcp/&lt;that agent's board key&gt;</code>. The agent then gets board tools such as board_briefing and board_write_file.
         Treat that address like a password.</p>
       <p class="small muted">Lost a key? Open the agent's Settings on the Floor and choose "Issue new key".</p></div>
+    ${capabilitiesPanel()}
+    <div class="panel"><h2>📊 Floor metrics</h2>
+      <p class="small muted">Empty check-ins, how fast Ready work gets claimed, repeated blockers, duplicates prevented, QA returns, results and lead sourcing.</p>
+      <div id="metrics-box">${state.metrics ? metricsHtml(state.metrics) : '<button class="btn" id="load-metrics">Show the last 7 days</button>'}</div></div>
     <div class="panel"><h2>🧭 Floor Manager</h2>
       <p class="small muted">Runs inside the database every 10 minutes, and right after you create a task. No AI calls, so it costs nothing.</p>
       <label class="inline"><input type="checkbox" id="mgr-route"${(state.snap.manager || {}).settings && state.snap.manager.settings.auto_route === false ? '' : ' checked'}> Route open work to the best-suited free agent, and move work stuck with an agent who is away</label>
@@ -1378,7 +1419,7 @@ async function checkVersion() {
 
 document.addEventListener('click', async (ev) => {
   if (Home.click(ev)) return;
-  const el = ev.target.closest('[data-task], [data-gallery], [data-goto], [data-ping], [data-wake], [data-give], [data-edit-project], [data-new-assignment], [data-edit-assignment], [data-toggle-agent], [data-edit-agent], [data-correct-memory], [data-file], [data-file-history], [data-file-version], [data-file-restore], [data-file-delete], [data-undelete], [data-vault-edit], [data-vault-reveal], [data-vault-revoke], [data-copy-ping], [data-conflict], [data-achievement], [data-show-quiet], [data-sprite], [data-sched-approve], [data-sched-change], [data-sched-decline], [data-new-routine], [data-edit-routine], [data-routine-status], [data-sug-decide], [data-sug-task], [data-sug-filter], #new-suggestion, #run-manager, #save-manager, #brief-floor, #update-now, #new-task, #new-project, #new-agent, #new-memory, #new-message, #new-file, #upload-file, #new-cred, #run-sweep, #save-hours, #rotate-owner, #sign-out');
+  const el = ev.target.closest('[data-task], [data-gallery], [data-goto], [data-ping], [data-wake], [data-give], [data-edit-project], [data-new-assignment], [data-edit-assignment], [data-toggle-agent], [data-edit-agent], [data-correct-memory], [data-file], [data-file-history], [data-file-version], [data-file-restore], [data-file-delete], [data-undelete], [data-vault-edit], [data-vault-reveal], [data-vault-revoke], [data-copy-ping], [data-conflict], [data-achievement], [data-show-quiet], [data-sprite], [data-sched-approve], [data-sched-change], [data-sched-decline], [data-new-routine], [data-edit-routine], [data-routine-status], [data-sug-decide], [data-sug-task], [data-sug-filter], [data-cap], #load-metrics, #new-suggestion, #run-manager, #save-manager, #brief-floor, #update-now, #new-task, #new-project, #new-agent, #new-memory, #new-message, #new-file, #upload-file, #new-cred, #run-sweep, #save-hours, #rotate-owner, #sign-out');
   if (!el) return;
   const d = el.dataset;
   if (el.tagName === 'A') ev.preventDefault();
@@ -1429,6 +1470,14 @@ document.addEventListener('click', async (ev) => {
   if (d.schedDecline) return scheduleDialog(Number(d.schedDecline), 'decline');
   if (el.id === 'run-manager') {
     return act(() => api('run_manager')).then((r) => flash(`🧭 Floor Manager: ${r.routed} routed, ${r.rerouted} moved, ${r.schedule_suggestions} schedule suggestion${r.schedule_suggestions === 1 ? '' : 's'}.`)).catch(() => {});
+  }
+  if (el.id === 'load-metrics') {
+    return api('metrics', { days: 7 }).then((m) => { state.metrics = m; render(); }).catch((e) => flash(e.message, 'error'));
+  }
+  if (el.matches('[data-cap]')) {
+    const [agent, capability, to] = el.dataset.cap.split('|');
+    return act(() => api('set_capability', { agent, capability, status: 'verified', permitted: to === 'on', evidence: 'Set by Fernando on the dashboard.' }),
+      to === 'on' ? 'Verified and permitted.' : 'Permission withdrawn.').catch(() => {});
   }
   if (el.id === 'save-manager') {
     return act(async () => {
@@ -1494,6 +1543,12 @@ document.addEventListener('submit', (ev) => {
   if (ev.target.id === 'rules-form') {
     ev.preventDefault();
     act(() => api('save_setting', { key: 'house_rules', value: formData(ev.target).value }), 'House rules saved.').catch(() => {});
+  }
+  if (ev.target.id === 'cap-form') {
+    ev.preventDefault();
+    const f = formData(ev.target);
+    act(() => api('set_capability', { agent: f.agent, capability: f.capability, status: 'verified', permitted: true, evidence: 'Set by Fernando on the dashboard.' }),
+      'Verified and permitted.').catch(() => {});
   }
 });
 document.addEventListener('change', (ev) => {
