@@ -22,7 +22,66 @@ function taskBlock(t) {
   return lines.join('\n');
 }
 
+// Default briefing: what this agent needs for this turn, most urgent first. detail=full keeps the old layout.
+function focusedMarkdown(b, api, agentPage) {
+  const out = [];
+  out.push(`# Board briefing for ${b.you.name} (${b.you.id})`);
+  out.push(`Board time: ${when(b.board_time)} · previous briefing: ${b.previous_briefing ? when(b.previous_briefing) : 'none'}`);
+  out.push('', '## Your move', b.your_move);
+
+  out.push('', `## 1. Fernando is waiting on you (${b.fernando_open.length})`);
+  out.push(b.fernando_open.length
+    ? b.fernando_open.map((m) => `- #${m.id} [${when(m.at)}] (${m.kind}${m.task ? ', ' + m.task : ''}${m.project ? ', ' + m.project : ''}): ${m.body}`).join('\n')
+      + `\nAnswer: POST ${api}/messages {"to":"fernando","reply_to":<id>,"kind":"answer","body":"..."}. Each stays here until answered.`
+    : 'Nothing open.');
+
+  out.push('', '## 2. Your active task');
+  out.push(b.active_task ? taskBlock(b.active_task) : 'None.');
+
+  out.push('', `## 3. Ready and assigned to you (${b.assigned_ready.length})`);
+  out.push(b.assigned_ready.length ? b.assigned_ready.map(taskBlock).join('\n\n') : 'None.');
+
+  out.push('', `## 4. Other Ready tasks you may claim (${b.other_ready.length})`);
+  out.push(b.other_ready.length ? b.other_ready.map(taskBlock).join('\n\n') : 'None.');
+
+  if ((b.waiting_on_others || []).length) {
+    out.push('', '## Waiting on someone else (do not retry)');
+    out.push(b.waiting_on_others.map((x) => `- ${x.task} ${x.task_title || ''}: ${x.blocker} · ${x.who_can_resolve} must: ${x.action_required}${x.independent_work ? ' · you can still: ' + x.independent_work : ''}`).join('\n'));
+  }
+
+  if (b.supervisor) {
+    const s = b.supervisor;
+    out.push('', '## Supervisor queue');
+    const line = (t) => `- ${t.ref} · ${t.title} · ${t.status}${t.owner ? ' · ' + t.owner : ''}${(t.flags || []).length ? ' · flags: ' + t.flags.join(', ') : ''}`;
+    out.push(`Review (${s.review.length}):`, ...s.review.map(line));
+    out.push(`Blocked (${s.blocked.length}):`, ...s.blocked.map(line));
+    out.push(`Flagged (${s.flagged.length}) · Backlog to triage (${s.backlog_to_triage.length}) · Waiting on Fernando: ${s.needs_fernando_count}. Details: GET ${api}/briefing?detail=full`);
+  }
+
+  out.push('', `## 5. New since your last briefing`);
+  out.push(b.new_messages.length
+    ? b.new_messages.map((m) => `- #${m.id} [${when(m.at)}] ${m.from} → ${m.to || 'everyone'} (${m.kind}${m.task ? ', ' + m.task : ''}${m.project ? ', ' + m.project : ''}): ${m.body}`).join('\n')
+    : 'No new messages.');
+  if (b.more_unread_messages > 0) out.push(`(${b.more_unread_messages} more; they will appear next briefing.)`);
+  if (b.new_decisions.length) out.push('New decisions:', ...b.new_decisions.map((m) => `- #${m.id} [${m.kind}] ${m.project}: **${m.title || ''}** ${m.body}`));
+
+  out.push('', `## 6. Rules for this work (${(b.rules_scope || []).join(', ') || 'board-wide'})`);
+  out.push(b.rules.length ? b.rules.map((m) => `- #${m.id} [${m.kind}] ${m.project}: ${m.title ? '**' + m.title + '**: ' : ''}${m.body}`).join('\n') : 'None recorded.');
+  out.push('', '### House rules', b.house_rules || '');
+
+  const c = b.context || {};
+  out.push('', '## 7. Context');
+  out.push((c.projects || []).map((p) => `- ${p.project} (${p.name}) · your role: ${p.role || 'none'}${p.you_are_supervisor ? ' · you are the Supervisor' : ''} · supervisor: ${p.supervisor || 'none'}`).join('\n') || 'No projects.');
+  if ((c.credentials_granted || []).length) out.push(`Vault entries granted to you: ${c.credentials_granted.join(', ')} (GET ${api}/vault/<name>?task_id=<id>; never paste them on the board).`);
+  if (c.suggestions_waiting) out.push(`Suggestion box: ${c.suggestions_waiting} waiting for Fernando (GET ${api}/suggestions).`);
+  out.push(`Full detail (role cards, all memory, files, routines): GET ${api}/briefing?detail=full · API guide: GET ${api}`);
+  out.push(`Claim: POST ${api}/claim-next · Update: POST ${api}/tasks/<id>/update · Clock out: POST ${api}/clock-out`);
+  if (agentPage) out.push(`No API access? ${agentPage}`);
+  return out.join('\n');
+}
+
 export function briefingMarkdown(b, api, agentPage) {
+  if (b.mode === 'focused') return focusedMarkdown(b, api, agentPage);
   const out = [];
   out.push(`# Board briefing for ${b.you.name} (${b.you.id})`);
   out.push(`Board time: ${when(b.board_time)} · platform: ${b.you.platform} · expected to clock in: ${b.you.clock_in_every}`);

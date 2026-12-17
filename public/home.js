@@ -29,9 +29,16 @@ const Home = (() => {
       && !state.snap.messages.some((r) => r.author === 'fernando' && r.to_agent === m.author && r.id > m.id));
   }
 
+  // Fernando-only blockers the board recorded (conflicts have their own A/B card below).
+  const decisionsList = () => (state.snap.decisions || []).filter((d) => d.kind === 'blocker');
+  const decidedRefs = () => new Set((state.snap.decisions || []).filter((d) => d.kind === 'blocker' || d.kind === 'conflict').map((d) => d.task));
+
   function needs() {
     const items = [];
-    for (const t of state.snap.tasks.filter((x) => x.status === 'needs_fernando')) items.push({ kind: 'task', t });
+    const covered = decidedRefs();
+    for (const t of state.snap.tasks.filter((x) => x.status === 'needs_fernando' && !covered.has(x.ref))) items.push({ kind: 'task', t });
+    for (const d of decisionsList()) items.push({ kind: 'blocker', d });
+    for (const w of ((state.snap.capabilities || {}).awaiting || [])) items.push({ kind: 'capability', w });
     for (const r of pendingRequests()) items.push({ kind: 'schedule', r });
     for (const c of openConflicts().filter((x) => x.decide === 'fernando')) items.push({ kind: 'conflict', c });
     for (const r of (state.snap.routines || []).filter((x) => x.status === 'proposed')) items.push({ kind: 'routine', r });
@@ -72,13 +79,50 @@ const Home = (() => {
     return parts.join(' ') || 'Nothing scheduled yet.';
   }
 
+  // The four facts every decision card states: the question, why it is asked, each choice with what happens
+  // next, and the task that resumes.
+  function facts({ question, why, choices = [], resumes }) {
+    return `<dl class="h-facts">
+      <dt>Question</dt><dd>${esc(question)}</dd>
+      ${why ? `<dt>Why</dt><dd>${esc(why)}</dd>` : ''}
+      ${choices.length ? `<dt>Choices</dt><dd><ul>${choices.map(([c, then]) => `<li><b>${esc(c)}</b> → ${esc(then)}</li>`).join('')}</ul></dd>` : ''}
+      ${resumes ? `<dt>Resumes</dt><dd>${esc(resumes)}</dd>` : ''}</dl>`;
+  }
+  const resumesText = (ref, title, who) => `${ref} "${title}"${who ? ` for ${agentName(who)}` : ''}`;
+
   function card(item) {
+    if (item.kind === 'blocker') {
+      const d = item.d;
+      return `<article class="h-card gate">
+        <p class="h-kick">${esc(d.task)} · ${esc(d.project || '')} · raised by ${esc(agentName(d.raised_by))} · ${ago(d.since)}</p>
+        <h3>${esc(d.task_title || d.task)}</h3>
+        ${facts({ question: d.action_required, why: d.blocker,
+          choices: [['Resolve', 'you write the answer; the blocker closes and the task goes back to Ready'], ['Leave it', 'the task stays out of every agent\'s queue; nobody retries it']],
+          resumes: resumesText(d.resumes.task, d.resumes.title, d.resumes.assignee) })}
+        ${d.independent_work ? `<p class="h-note">Agents can still: ${esc(d.independent_work)}</p>` : ''}
+        <div class="h-acts"><button class="h-btn primary" data-home-blocker="${d.id}">Answer…</button>
+          <button class="h-btn ghost" data-task="${Number(String(d.task).replace(/\D/g, ''))}">Details</button></div></article>`;
+    }
+    if (item.kind === 'capability') {
+      const w = item.w;
+      return `<article class="h-card">
+        <p class="h-kick">${esc(w.ref)} · waiting for a capable agent</p>
+        <h3>${esc(w.title)}</h3>
+        ${facts({ question: `Who may use ${(w.requires || []).join(', ')} for this?`, why: w.reason,
+          choices: [['Verify and permit an agent', 'the Floor Manager assigns the task to that agent on its next run'], ['Change what the task needs', 'it is routed by the new requirements']],
+          resumes: `${w.ref} "${w.title}"` })}
+        <div class="h-acts"><button class="h-btn ghost" data-task="${Number(String(w.ref).replace(/\D/g, ''))}">Details</button>
+          <button class="h-btn ghost" data-goto="settings">Capabilities</button></div></article>`;
+    }
     if (item.kind === 'task') {
       const t = item.t;
       return `<article class="h-card gate">
         <p class="h-kick">${esc(t.ref)} · ${esc(t.project)}${t.human_gate ? ` · ${esc(t.human_gate.replace(/_/g, ' '))}` : ' · approval'}</p>
         <h3>${esc(t.title)}</h3>
-        ${t.handoff_note ? `<p class="h-note">${esc(t.handoff_note)}</p>` : ''}
+        ${facts({ question: t.human_gate ? `Approve this ${t.human_gate.replace(/_/g, ' ')} step?` : 'Approve this work?',
+          why: t.handoff_note || t.next_action || 'It waits on your decision.',
+          choices: [['Approve', 'the task is marked Done'], ['Send back', `it returns to Ready${t.assignee ? ' for ' + agentName(t.assignee) : ''} with your note`]],
+          resumes: t.assignee ? resumesText(t.ref, t.title, t.assignee) : '' })}
         <div class="h-acts"><button class="h-btn primary" data-home-act="approve:${t.id}">✓ Approve</button>
           <button class="h-btn" data-home-act="sendback:${t.id}">↩ Send back</button>
           <button class="h-btn ghost" data-task="${t.id}">Details</button></div></article>`;
@@ -107,6 +151,10 @@ const Home = (() => {
       return `<article class="h-card">
         <p class="h-kick">Which is right? · ${esc(c.project || 'board-wide')}</p>
         <h3>${esc(c.about)}</h3>
+        ${(() => { const t = state.snap.tasks.find((x) => x.id === c.task_id);
+          return facts({ question: 'Which source is right?', why: `${agentName(c.raised_by)} found two sources that disagree.`,
+            choices: [['A', 'saved to Memory as the rule from now on'], ['B', 'saved to Memory as the rule from now on']],
+            resumes: t ? resumesText(t.ref, t.title, t.assignee) : '' }); })()}
         <div class="h-acts col"><button class="h-btn" data-home-act="pick-a:${c.id}"><b>A</b> ${esc(c.source_a)}</button>
           <button class="h-btn" data-home-act="pick-b:${c.id}"><b>B</b> ${esc(c.source_b)}</button>
           <button class="h-btn ghost" data-conflict="${c.id}">Something else…</button></div></article>`;
@@ -139,8 +187,28 @@ const Home = (() => {
     }).join('');
   }
 
+  // In progress: real work only. Tasks waiting on Fernando are never shown here.
+  function progressCard(t) {
+    const msgs = state.snap.messages.filter((m) => m.task_id === t.id && m.author === t.owner && m.kind !== 'system');
+    const last = [t.heartbeat_at, msgs[0] && msgs[0].created_at, t.claimed_at].filter(Boolean).sort().pop();
+    const lease = t.lease_expires_at ? Date.parse(t.lease_expires_at) : null;
+    return `<button class="h-prog" data-task="${t.id}">
+      <span class="h-prog-top"><b>${esc(t.ref)}</b> ${esc(t.title)}</span>
+      <span class="h-prog-meta">${esc(agentName(t.owner))} · last update ${last ? ago(last) : 'none yet'}${lease ? ` · lease ${lease > Date.now() ? 'until ' + when(lease) : 'ended'}` : ''}</span>
+      ${t.next_action ? `<span class="h-prog-next">Next: ${esc(t.next_action)}</span>` : ''}</button>`;
+  }
+
+  function completed() {
+    const since = Date.now() - 7 * 86400e3;
+    return state.snap.tasks.filter((t) => t.status === 'done' && Date.parse(t.updated_at) > since)
+      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+  }
+
   function view() {
     const items = needs();
+    const working = state.snap.tasks.filter((t) => t.status === 'in_progress' && !decidedRefs().has(t.ref));
+    const done = completed();
+    const quietN = quietCheckins().size;
     const agents = liveAgents();
     const latest = feed();
     return `<div class="home">
@@ -151,13 +219,20 @@ const Home = (() => {
       </header>
       <button class="h-say" data-home-say><span class="h-mic" aria-hidden="true">🎙</span> Tell the team…</button>
       <section class="h-sec">
-        <h2>Needs you ${items.length ? `<span class="badge">${items.length}</span>` : ''}</h2>
+        <h2>Needs your decision ${items.length ? `<span class="badge">${items.length}</span>` : ''}</h2>
         ${items.length ? `<div class="h-deck">${items.map(card).join('')}</div>` : '<div class="h-calm">Nothing waiting on you. ✨</div>'}
       </section>
+      <section class="h-sec"><h2>In progress ${working.length ? `<span class="badge soft">${working.length}</span>` : ''}</h2>
+        ${working.length ? `<div class="h-progs">${working.map(progressCard).join('')}</div>` : '<div class="h-calm">Nobody is mid-task right now.</div>'}
+      </section>
+      <section class="h-sec"><details class="h-done"><summary><h2>Completed <span class="muted small">last 7 days · ${done.length}</span></h2></summary>
+        ${done.length ? done.slice(0, 30).map((t) => `<button class="h-feed-row" data-task="${t.id}"><span><b>${esc(t.ref)}</b> ${esc(t.title)} <span class="muted">· ${esc(agentName(t.owner || t.assignee || ''))} · ${ago(t.updated_at)}</span></span></button>`).join('') : '<p class="muted small">Nothing finished this week yet.</p>'}
+      </details></section>
       ${(() => { const n = (state.snap.suggestions || []).filter((s) => s.status === 'new').length;
         return n ? `<button class="h-btn h-sug" data-goto="suggestions">💡 Suggestion box · <strong>${n}</strong> new idea${n === 1 ? '' : 's'} from the team</button>` : ''; })()}
       <section class="h-sec"><h2>Team</h2><div class="h-team">${agents.map(tile).join('')}</div></section>
-      ${latest ? `<section class="h-sec"><h2>Latest</h2><div class="h-feed">${latest}</div></section>` : ''}
+      <section class="h-sec"><h2>Latest</h2><div class="h-feed">${latest || '<p class="muted small">No new reports.</p>'}</div>
+        <p class="small muted">${quietN ? `💤 ${quietN} quiet check-in${quietN === 1 ? '' : 's'} hidden · ` : ''}<a href="#" data-goto="messages">all messages</a> · <a href="#" data-goto="activity">full history</a></p></section>
     </div>`;
   }
 
@@ -254,8 +329,23 @@ const Home = (() => {
       </div></div>`);
   }
 
+  function answerBlocker(id) {
+    const d = (state.snap.decisions || []).find((x) => x.id === id);
+    if (!d) return;
+    openDialog(`Answer for ${d.task}`, `<form><div class="dialog-error error hidden"></div>
+      ${facts({ question: d.action_required, why: d.blocker, resumes: resumesText(d.resumes.task, d.resumes.title, d.resumes.assignee) })}
+      <label for="h-res" class="small muted">Your answer (the agent sees it; the task goes back to Ready)</label>
+      <textarea id="h-res" name="resolution" rows="4" required maxlength="2000"></textarea>
+      <div class="actions"><button class="btn primary">Resolve</button></div></form>`, async (f) => {
+      if (!f.resolution.trim()) throw new Error('Write the answer first.');
+      await act(() => api('resolve_blocker', { id, resolution: f.resolution.trim() }), `Resolved. ${d.task} is Ready again.`);
+    });
+  }
+
   // Click handling for Home's own controls; returns true when it handled the click.
   function click(ev) {
+    const blk = ev.target.closest('[data-home-blocker]');
+    if (blk) { answerBlocker(Number(blk.dataset.homeBlocker)); return true; }
     const el = ev.target.closest('[data-home-act], [data-home-say], [data-home-agent], [data-home-reply], [data-home-sheet], [data-home-nav]');
     if (!el) return false;
     const d = el.dataset;

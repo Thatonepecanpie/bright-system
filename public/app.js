@@ -159,7 +159,7 @@ async function downloadFile(name, content, encoding) {
 
 async function api(action, args = {}) {
   // A host can supply its own transport (the claude.ai build routes through the Supabase connector).
-  if (window.BOARD_TRANSPORT) return window.BOARD_TRANSPORT(action, args, token());
+  if (window.BOARD_TRANSPORT) return refusedWrite(await window.BOARD_TRANSPORT(action, args, token()));
   const r = await fetch(`${API}/owner/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}`, 'X-Board-Client': 'dashboard' },
@@ -171,7 +171,34 @@ async function api(action, args = {}) {
     err.status = r.status;
     throw err;
   }
+  return refusedWrite(data);
+}
+
+// A file save the board refused (someone saved a newer version first) comes back as data, not an error.
+function refusedWrite(data) {
+  if (data && data.saved === false) {
+    const err = new Error(data.error || 'The file changed since you opened it. Reopen it and try again.');
+    err.status = 409;
+    throw err;
+  }
   return data;
+}
+
+// Ready work for an agent with a "Wake now" scheduled task: only when Fernando switched auto-wake on, only on
+// claude.ai (the only place that can fire it), one agent at a time, and never twice (the board marks it sent first).
+let wakeBusy = false;
+async function fireDueWakes() {
+  const w = state.snap && state.snap.wakes;
+  if (wakeBusy || !w || !w.auto_wake || !window.BOARD_WAKE || !(w.due || []).length) return;
+  wakeBusy = true;
+  try {
+    for (const d of w.due) {
+      const ok = await api('wake_sent', { id: d.id }).catch(() => null);
+      if (!ok || !ok.fire) continue;
+      try { await window.BOARD_WAKE(d.wake_trigger_id, d.text); flash(`Woke ${d.agent} for ${d.task}.`); }
+      catch (e) { flash(`Couldn't wake ${d.agent}: ${e.message}. It will take ${d.task} on its next scheduled turn.`); }
+    }
+  } finally { wakeBusy = false; }
 }
 
 async function load(quiet = false) {
@@ -181,6 +208,7 @@ async function load(quiet = false) {
     $('#synced').textContent = 'synced ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     render();
     syncSchedules();
+    fireDueWakes();
     if (prev) showReplies(prev, state.snap);
     if (prev) celebrateFinished(prev, state.snap);
     else {
@@ -676,6 +704,43 @@ function viewActivity() {
     <div class="panel"><div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Via</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
+// Capabilities: tools/accounts each agent is verified and permitted to use. Only you grant permission.
+function capabilitiesPanel() {
+  const c = state.snap.capabilities;
+  if (!c) return '';
+  const rows = c.agents.map((x) => `<tr><td>${esc(agentName(x.agent_id))}</td><td>${esc(x.capability)}</td>
+    <td>${esc(x.status)}${x.verified_by ? ` <span class="muted small">by ${esc(x.verified_by)}</span>` : ''}</td>
+    <td>${x.permitted ? '✅ permitted' : '—'}</td>
+    <td><button class="btn small" data-cap="${esc(x.agent_id)}|${esc(x.capability)}|${x.permitted ? 'off' : 'on'}">${x.permitted ? 'Withdraw' : 'Verify + permit'}</button></td></tr>`).join('');
+  const agents = state.snap.agents.filter((a) => !a.retired_at);
+  return `<div class="panel"><h2>🧰 Capabilities</h2>
+    <p class="small muted">A task that needs a tool (e.g. higgsfield) only goes to an agent whose access is verified and that you permitted.${c.awaiting.length ? ` <strong>${c.awaiting.length} task(s) waiting for one.</strong>` : ''}</p>
+    ${rows ? `<table class="small"><tr><th>Agent</th><th>Tool</th><th>Status</th><th>Permission</th><th></th></tr>${rows}</table>` : '<p class="muted small">None recorded yet.</p>'}
+    <form id="cap-form" class="row"><select name="agent">${options(agents.map((a) => [a.id, a.display_name]), '')}</select>
+      <select name="capability">${options(c.catalog.map((k) => [k.key, `${k.key} · ${k.description}`]), '')}</select>
+      <button class="btn small">Verify + permit</button></form></div>`;
+}
+
+function metricsHtml(m) {
+  const row = (k, v) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`;
+  const ci = m.check_ins.map((x) => `${esc(agentName(x.agent))}: ${x.empty}/${x.check_ins} empty`).join(' · ') || 'none';
+  const ls = m.lead_sourcing || {};
+  const reasons = Object.entries(ls.rejection_reasons || {}).map(([k, v]) => `${esc(k)} (${v})`).join(', ') || '—';
+  const qa = (m.qa_returns.items || []).slice(0, 5).map((q) => `<li>${esc(q.task)}: ${esc(q.reason || 'no reason given')}</li>`).join('');
+  const done = Object.entries(m.useful_results.tasks_done || {}).map(([k, v]) => `${esc(agentName(k))} ${v}`).join(' · ') || 'none';
+  return `<table class="small">
+    ${row('Check-ins (empty / all)', ci)}
+    ${row('Ready → claimed', `median ${m.ready_to_claim.median_minutes ?? '—'} min · 90% within ${m.ready_to_claim.p90_minutes ?? '—'} min (${m.ready_to_claim.claims} claims)`)}
+    ${row('Same blocker reported again', `${m.repeated_blocker_reports.repeats} time(s) on ${m.repeated_blocker_reports.blockers} blocker(s)`)}
+    ${row('Duplicates prevented', `${m.duplicates_prevented.claims} claim(s) · ${m.duplicates_prevented.applications} application(s)`)}
+    ${row('QA returns', `${m.qa_returns.count}${qa ? `<ul>${qa}</ul>` : ''}`)}
+    ${row('Tasks done', done)}
+    ${row('Applications submitted', m.useful_results.applications_submitted)}
+    ${row('Lead sourcing', `${ls.sessions || 0} session(s) · ${ls.investigated || 0} investigated · ${ls.cleared || 0} cleared · ${ls.zero_clear_sessions || 0} with none cleared`)}
+    ${row('Why leads did not clear', reasons)}
+  </table><p class="small muted">Last ${m.window_days} days.</p>`;
+}
+
 function viewSettings() {
   const s = state.snap.settings;
   const sweeps = state.snap.sweeps.map((w) => `<li class="small">${stamp(w.started_at)} by ${esc(w.actor)}: ${esc(JSON.stringify(w.result || {}))}</li>`).join('');
@@ -691,10 +756,15 @@ function viewSettings() {
         <code>${esc(API)}/mcp/&lt;that agent's board key&gt;</code>. The agent then gets board tools such as board_briefing and board_write_file.
         Treat that address like a password.</p>
       <p class="small muted">Lost a key? Open the agent's Settings on the Floor and choose "Issue new key".</p></div>
+    ${capabilitiesPanel()}
+    <div class="panel"><h2>📊 Floor metrics</h2>
+      <p class="small muted">Empty check-ins, how fast Ready work gets claimed, repeated blockers, duplicates prevented, QA returns, results and lead sourcing.</p>
+      <div id="metrics-box">${state.metrics ? metricsHtml(state.metrics) : '<button class="btn" id="load-metrics">Show the last 7 days</button>'}</div></div>
     <div class="panel"><h2>🧭 Floor Manager</h2>
       <p class="small muted">Runs inside the database every 10 minutes, and right after you create a task. No AI calls, so it costs nothing.</p>
       <label class="inline"><input type="checkbox" id="mgr-route"${(state.snap.manager || {}).settings && state.snap.manager.settings.auto_route === false ? '' : ' checked'}> Route open work to the best-suited free agent, and move work stuck with an agent who is away</label>
       <label class="inline"><input type="checkbox" id="mgr-effort"${(state.snap.manager || {}).settings && state.snap.manager.settings.auto_effort === false ? '' : ' checked'}> Suggest faster or slower schedules from each agent's workload (you approve each one)</label>
+      <label class="inline"><input type="checkbox" id="mgr-wake"${state.snap.wakes && state.snap.wakes.auto_wake ? ' checked' : ''}> Wake an agent that has a "Wake now" scheduled task when Ready work is assigned to it (only while this page is open on claude.ai; at most once per 30 minutes per agent; uses your plan's usage). Others pick it up on their approved schedule.</label>
       <div class="actions"><button class="btn" id="save-manager">Save</button><button class="btn" id="run-manager">Run now</button></div></div>
     <div class="panel"><h2>Sweep</h2>
       <p class="small muted">Runs inside the database every 5 minutes: returns stale tasks to Ready, flags duplicates, orphans and long-blocked tasks, and escalates tasks that stay blocked too long to you.</p>
@@ -1113,16 +1183,16 @@ async function openFile(id, version) {
         ${f.is_latest ? `<label for="file-note">What changed (optional)</label><input id="file-note" name="note">` : ''}
         <div class="actions">${f.is_latest ? '<button class="btn primary" value="save">Save new version</button>' : ''}${tools}</div></form>`,
       async (form) => {
-        await act(() => api('file_write', { project: f.project, path: f.path, content: form.content, encoding: 'utf8', mime: f.mime, note: form.note || '' }), 'Saved as a new version.');
+        await act(() => api('file_write', { project: f.project, path: f.path, content: form.content, encoding: 'utf8', mime: f.mime, note: form.note || '', expected_version: f.version }), 'Saved as a new version.');
       });
     } else if (isImageFile(f)) {
       openDialog(title, `${meta}<div class="file-preview"><img alt="${esc(f.path)}" src="${imageSrc(f)}"></div>
         <div class="actions">${tools}<button class="btn" type="button" id="replace-file">Replace</button></div>`);
-      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path }));
+      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path, expected_version: f.version }));
     } else {
       openDialog(title, `${meta}<p>This is a binary file. Download it to open it, or upload a replacement with the same name.</p>
         <div class="actions">${tools}<button class="btn" type="button" id="replace-file">Replace</button></div>`);
-      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path }));
+      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path, expected_version: f.version }));
     }
     $('[data-file-download]')?.addEventListener('click', () => downloadFile(f.path, f.content, f.encoding));
   } catch (e) { flash(e.message, 'error'); }
@@ -1349,7 +1419,7 @@ async function checkVersion() {
 
 document.addEventListener('click', async (ev) => {
   if (Home.click(ev)) return;
-  const el = ev.target.closest('[data-task], [data-gallery], [data-goto], [data-ping], [data-wake], [data-give], [data-edit-project], [data-new-assignment], [data-edit-assignment], [data-toggle-agent], [data-edit-agent], [data-correct-memory], [data-file], [data-file-history], [data-file-version], [data-file-restore], [data-file-delete], [data-undelete], [data-vault-edit], [data-vault-reveal], [data-vault-revoke], [data-copy-ping], [data-conflict], [data-achievement], [data-show-quiet], [data-sprite], [data-sched-approve], [data-sched-change], [data-sched-decline], [data-new-routine], [data-edit-routine], [data-routine-status], [data-sug-decide], [data-sug-task], [data-sug-filter], #new-suggestion, #run-manager, #save-manager, #brief-floor, #update-now, #new-task, #new-project, #new-agent, #new-memory, #new-message, #new-file, #upload-file, #new-cred, #run-sweep, #save-hours, #rotate-owner, #sign-out');
+  const el = ev.target.closest('[data-task], [data-gallery], [data-goto], [data-ping], [data-wake], [data-give], [data-edit-project], [data-new-assignment], [data-edit-assignment], [data-toggle-agent], [data-edit-agent], [data-correct-memory], [data-file], [data-file-history], [data-file-version], [data-file-restore], [data-file-delete], [data-undelete], [data-vault-edit], [data-vault-reveal], [data-vault-revoke], [data-copy-ping], [data-conflict], [data-achievement], [data-show-quiet], [data-sprite], [data-sched-approve], [data-sched-change], [data-sched-decline], [data-new-routine], [data-edit-routine], [data-routine-status], [data-sug-decide], [data-sug-task], [data-sug-filter], [data-cap], #load-metrics, #new-suggestion, #run-manager, #save-manager, #brief-floor, #update-now, #new-task, #new-project, #new-agent, #new-memory, #new-message, #new-file, #upload-file, #new-cred, #run-sweep, #save-hours, #rotate-owner, #sign-out');
   if (!el) return;
   const d = el.dataset;
   if (el.tagName === 'A') ev.preventDefault();
@@ -1401,8 +1471,19 @@ document.addEventListener('click', async (ev) => {
   if (el.id === 'run-manager') {
     return act(() => api('run_manager')).then((r) => flash(`🧭 Floor Manager: ${r.routed} routed, ${r.rerouted} moved, ${r.schedule_suggestions} schedule suggestion${r.schedule_suggestions === 1 ? '' : 's'}.`)).catch(() => {});
   }
+  if (el.id === 'load-metrics') {
+    return api('metrics', { days: 7 }).then((m) => { state.metrics = m; render(); }).catch((e) => flash(e.message, 'error'));
+  }
+  if (el.matches('[data-cap]')) {
+    const [agent, capability, to] = el.dataset.cap.split('|');
+    return act(() => api('set_capability', { agent, capability, status: 'verified', permitted: to === 'on', evidence: 'Set by Fernando on the dashboard.' }),
+      to === 'on' ? 'Verified and permitted.' : 'Permission withdrawn.').catch(() => {});
+  }
   if (el.id === 'save-manager') {
-    return act(() => api('save_manager', { auto_route: $('#mgr-route').checked, auto_effort: $('#mgr-effort').checked }), 'Floor Manager settings saved.').catch(() => {});
+    return act(async () => {
+      await api('save_manager', { auto_route: $('#mgr-route').checked, auto_effort: $('#mgr-effort').checked });
+      return api('set_auto_wake', { on: $('#mgr-wake') ? $('#mgr-wake').checked : false });
+    }, 'Floor Manager settings saved.').catch(() => {});
   }
   if (d.vaultEdit) return credDialog(d.vaultEdit);
   if (d.vaultReveal) return revealCred(d.vaultReveal);
@@ -1462,6 +1543,12 @@ document.addEventListener('submit', (ev) => {
   if (ev.target.id === 'rules-form') {
     ev.preventDefault();
     act(() => api('save_setting', { key: 'house_rules', value: formData(ev.target).value }), 'House rules saved.').catch(() => {});
+  }
+  if (ev.target.id === 'cap-form') {
+    ev.preventDefault();
+    const f = formData(ev.target);
+    act(() => api('set_capability', { agent: f.agent, capability: f.capability, status: 'verified', permitted: true, evidence: 'Set by Fernando on the dashboard.' }),
+      'Verified and permitted.').catch(() => {});
   }
 });
 document.addEventListener('change', (ev) => {

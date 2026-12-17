@@ -69,6 +69,8 @@ export async function handle(req, cfg) {
     }
     const r = await rpc(cfg, 'board_agent', { p_key: key, p_action: action, p_args: args, p_via: via(headers) });
     if (r.error) return asText ? text(r.status, `ERROR ${r.status}: ${r.error}`) : json(r.status, { error: r.error });
+    // A refused file write (version conflict) is returned as data so its conflict record survives; it is a 409.
+    if (r.data && r.data.saved === false) return json(409, r.data);
     return json(200, r.data);
   };
 
@@ -82,7 +84,7 @@ export async function handle(req, cfg) {
 
     if (a === 'briefing') {
       const wantJson = query.format === 'json';
-      const r = await agentCall('briefing', {}, !wantJson);
+      const r = await agentCall('briefing', query.detail === 'full' ? { detail: 'full' } : {}, !wantJson);
       if (r.status !== 200 || wantJson) return r;
       return text(200, briefingMarkdown(JSON.parse(r.body), cfg.apiBase, cfg.agentPage));
     }
@@ -127,6 +129,23 @@ export async function handle(req, cfg) {
     if (a === 'profile' && method === 'POST') return agentCall('update_profile', body);
     if (a === 'conflicts' && method === 'POST') {
       return agentCall(b === 'resolve' ? 'resolve_conflict' : 'flag_conflict', body);
+    }
+    if (a === 'metrics' && method === 'GET') return agentCall('metrics', { days: query.days || 7 });
+    if (a === 'jobs') {
+      if (!b && method === 'GET') return agentCall('list_jobs', query);
+      if (!b && method === 'POST') return agentCall('record_job', body);
+      if (b === 'check') return agentCall('check_job', method === 'GET' ? query : body);
+      if (b === 'report' && method === 'GET') return agentCall('job_report', { kind: query.kind || 'tracker' });
+      if (b === 'import' && method === 'POST') return agentCall('import_jobs', body);
+      if (b === 'release' && method === 'POST') return agentCall('release_job', body);
+      if (b && !c && method === 'GET') return agentCall('get_job', { id: b });
+      if (b && !c && method === 'POST') return agentCall('record_job', { ...body, id: b });
+    }
+    if (a === 'blockers' && !b && method === 'GET') return agentCall('blockers', {});
+    if (a === 'blockers' && b && c === 'resolve' && method === 'POST') return agentCall('resolve_blocker', { ...body, id: b });
+    if (a === 'capabilities' && !b) {
+      if (method === 'GET') return agentCall('capabilities', {});
+      if (method === 'POST') return agentCall('report_capability', body);
     }
     if (a === 'suggestions' && !b) {
       if (method === 'GET') return agentCall('list_suggestions', { status: query.status || '' });

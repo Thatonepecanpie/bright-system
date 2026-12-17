@@ -725,3 +725,16 @@ body[data-view="home"] { background: var(--h-bg); background-attachment: fixed; 
 .pill.ok { background: var(--ok-bg); color: var(--ok); }
 .pill.muted-pill { color: var(--muted); }
 .h-btn.h-sug { width: 100%; text-align: left; margin: .25rem 0 .75rem; }
+
+/* Home: decision facts, in-progress cards, completed list (spec 7) */
+.h-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 8px 0; font-size: 14px; }
+.h-facts dt { font-weight: 600; color: var(--muted, #667); }
+.h-facts dd { margin: 0; }
+.h-facts ul { margin: 0; padding-left: 18px; }
+.h-progs { display: grid; gap: 8px; }
+.h-prog { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--line, #dde); background: var(--card, #fff); color: inherit; font: inherit; cursor: pointer; }
+.h-prog-meta, .h-prog-next { font-size: 13px; color: var(--muted, #667); }
+.h-done summary { cursor: pointer; list-style: none; }
+.h-done summary h2 { display: inline; }
+.badge.soft { opacity: .7; }
