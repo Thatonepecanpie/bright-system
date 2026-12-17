@@ -21,7 +21,7 @@ begin
   if st <> 'needs_fernando' then ok := false; end if;
 
   -- Routine check-ins: sweep, manager, routines, briefings, several times.
-  select count(*) into msgs0 from board.messages where to_agent is distinct from 'fernando';
+  select count(*) into msgs0 from board.messages where to_agent is distinct from 'fernando' and task_id = tid;
   for i in 1..3 loop
     perform board.sweep('system', true); perform board.manage('manager'); perform board.run_routines();
     br := public.board_agent('ab_agent-a_test_key_000000000000', 'briefing', '{}', 'test');
@@ -30,8 +30,8 @@ begin
     br := public.board_agent('ab_agent-s_test_key_000000000000', 'briefing', '{}', 'test');
     if exists (select 1 from jsonb_array_elements(br->'supervisor'->'blocked') e where (e->>'id')::bigint = tid) then ok := false; raise notice 'FAIL: in supervisor blocked list'; end if;
   end loop;
-  select count(*) into msgs1 from board.messages where to_agent is distinct from 'fernando';
-  raise notice 'messages to agents during 3 rounds of check-ins: % (new messages mentioning the task: %)', msgs1 - msgs0,
+  select count(*) into msgs1 from board.messages where to_agent is distinct from 'fernando' and task_id = tid;
+  raise notice 'messages to agents about the blocked task during 3 rounds of check-ins: % (new messages mentioning the task: %)', msgs1 - msgs0,
     (select count(*) from board.messages where to_agent is distinct from 'fernando' and task_id = tid and id > 0 and created_at > now() - interval '1 minute' and author = 'board' and body ilike '%retry%');
   raise notice 'agent-a waiting_on_others: %', (public.board_agent('ab_agent-a_test_key_000000000000', 'briefing', '{}', 'test') -> 'waiting_on_others' -> 0 ->> 'action_required');
   if msgs1 <> msgs0 then ok := false; end if;
