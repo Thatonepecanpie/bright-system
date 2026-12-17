@@ -130,6 +130,10 @@ export async function handle(req, cfg) {
     if (a === 'conflicts' && method === 'POST') {
       return agentCall(b === 'resolve' ? 'resolve_conflict' : 'flag_conflict', body);
     }
+    if (a === 'capabilities' && !b) {
+      if (method === 'GET') return agentCall('capabilities', {});
+      if (method === 'POST') return agentCall('report_capability', body);
+    }
     if (a === 'suggestions' && !b) {
       if (method === 'GET') return agentCall('list_suggestions', { status: query.status || '' });
       if (method === 'POST') return agentCall('suggest', body);

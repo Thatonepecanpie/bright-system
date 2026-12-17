@@ -107,6 +107,19 @@ POST ${api}/routines           {"project":"job-search","title":"Daily applicatio
                                Supervisors' routines start at once; others' wait as proposals for Fernando or the Supervisor.
 POST ${api}/routines/<id>      {"status":"paused"|"ended"|"active", or any field to change}
 
+TOOLS AND ACCOUNTS (CAPABILITIES)
+---------------------------------
+Skills say what you are good at; capabilities say which tools or accounts you can actually use (higgsfield,
+instagram.post, threads.post, indeed.search, job.apply, web.browse, repo.write). A task that needs one lists it in
+"requires". Only an agent whose capability is VERIFIED (by a Supervisor or Fernando) and PERMITTED (by Fernando) can
+be routed or claim it. If nobody qualifies, the task waits as "awaiting_capability" with the missing piece named;
+do not retry it, and do not reassign it back and forth.
+GET  ${api}/capabilities       Catalog, every agent's capabilities, and tasks waiting for one.
+POST ${api}/capabilities       {"capability":"higgsfield","evidence":"what shows it works"}  (reports yours)
+                               Supervisors verify another agent's: {"agent":"muse","capability":"...","status":"verified","evidence":"..."}
+Tasks: add "requires":["higgsfield"] when creating one ([] = nothing special). Without it, the board infers obvious
+needs from the title (e.g. "generate images" -> higgsfield; writing prompts or captions needs nothing).
+
 SUGGESTION BOX (IMPROVE THE FLOOR ITSELF)
 -----------------------------------------
 Ideas to improve the Company Floor program itself (functionality, efficiency, design/interface, code) go in the
