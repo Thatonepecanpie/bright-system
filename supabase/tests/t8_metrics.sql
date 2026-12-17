@@ -22,7 +22,7 @@ begin
       raise notice 'second claim of the same task: claimed=% duplicate_prevented=% | %', r->>'claimed', r->>'duplicate_prevented', r->>'message';
     end if;
     r := public.board_agent(k, 'update', jsonb_build_object('id', tid, 'status', 'done', 'handoff_note', 'session ' || i, 'evidence', 'leads/2026-12-1' || i || '.md',
-          'leads_investigated', 6, 'leads_cleared', 0, 'rejection_reasons', '{"1-yr minimum not met": 4, "hybrid outside 30 miles": 2}'::jsonb), 'test');
+          'leads_investigated', 6, 'leads_cleared', 0, 'search_methods', 'Indeed connector: "operations coordinator" within 30 mi of 77339; Greenhouse board sweep', 'rejection_reasons', '{"1-yr minimum not met": 4, "hybrid outside 30 miles": 2}'::jsonb), 'test');
     r := board._update_task('agent-s','test', jsonb_build_object('id', tid, 'status', 'done', 'note', 'QA pass'), false);  -- Supervisor QA passes
     select count(*) into reviews from board.tasks where 'sourcing_review' = any (flags);
     raise notice 'after session %: task % status=%, sessions recorded=%, review tasks=%', i, tid, r->>'status', (select count(*) from board.sourcing_sessions), reviews;
@@ -30,6 +30,7 @@ begin
     if i >= 3 and reviews <> 1 then ok := false; end if;
   end loop;
   raise notice 'review task: %', (select jsonb_build_object('title', title, 'assignee', assignee, 'role', role_tag) from board.tasks where 'sourcing_review' = any (flags));
+  raise notice 'review lists search methods: %', (select description like '%Search methods used:%Indeed connector%' from board.tasks where 'sourcing_review' = any (flags));
   raise notice 'review text says do not loosen rules: %', (select description like '%Do NOT loosen any eligibility rule%' and description like '%never count or invent a lead%' from board.tasks where 'sourcing_review' = any (flags));
   raise notice 'ACCEPTANCE 8 (one Supervisor review after 3 zero-clear sessions, no duplicates, rules untouched): %', case when ok then 'PASS' else 'FAIL' end;
 

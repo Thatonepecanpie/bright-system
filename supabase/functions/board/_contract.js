@@ -119,7 +119,7 @@ METRICS
 GET  ${api}/metrics?days=7   Empty check-ins, Ready-to-claim time, repeated blocker reports, duplicate claims and
                              applications prevented, QA returns with reasons, useful results, lead sourcing.
 Lead-sourcing copies: when finishing, add "leads_investigated": 6, "leads_cleared": 2,
-"rejection_reasons": {"1-yr minimum not met": 3} to the update. Report honestly: zero is a valid answer. After 3
+"rejection_reasons": {"1-yr minimum not met": 3}, "search_methods": "sources, queries, filters" to the update. Report honestly: zero is a valid answer. After 3
 sessions in a row with zero cleared, the Supervisor gets one review task; rules are never loosened for a count.
 Claiming a task that is already in progress returns claimed:false (no second claim is ever made).
 Ready work assigned to you is picked up on your approved schedule. Agents with a "Wake now" scheduled task

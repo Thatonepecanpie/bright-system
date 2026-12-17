@@ -26,6 +26,7 @@ create table board.sourcing_sessions (
   investigated int not null default 0,
   cleared      int not null default 0,
   rejections   jsonb not null default '{}',   -- {"reason": count}
+  search_methods text not null default '',    -- where and how the session searched (sources, queries, filters)
   source       text not null default 'records' check (source in ('reported', 'records')),
   finished_at  timestamptz not null default now(),
   review_task  bigint references board.tasks (id)
@@ -51,7 +52,7 @@ begin
   if r.id is null or r.kind <> 'sourcing' then return null; end if;
   since := coalesce(t.claimed_at, t.created_at);
 
-  insert into board.sourcing_sessions as x (task_id, routine_id, project_id, agent, investigated, cleared, rejections, source)
+  insert into board.sourcing_sessions as x (task_id, routine_id, project_id, agent, investigated, cleared, rejections, source, search_methods)
   select t.id, r.id, t.project_id, coalesce(t.owner, t.assignee),
     coalesce((p_report ->> 'leads_investigated')::int,
              (select count(distinct d.job_id) from board.job_decisions d where d.author = coalesce(t.owner, t.assignee) and d.at >= since)),
@@ -63,8 +64,9 @@ begin
                 select coalesce(nullif(j.eligibility_reason, ''), 'no reason given') reason, count(*) n
                 from board.jobs j where j.id in (select d.job_id from board.job_decisions d where d.author = coalesce(t.owner, t.assignee) and d.at >= since)
                   and j.eligibility in ('held', 'excluded') group by 1) y)),
-    case when p_report ? 'leads_cleared' then 'reported' else 'records' end
-  on conflict (task_id) do update set investigated = excluded.investigated, cleared = excluded.cleared,
+    case when p_report ? 'leads_cleared' then 'reported' else 'records' end,
+    left(coalesce(nullif(p_report ->> 'search_methods', ''), nullif(t.handoff_note, ''), 'not reported'), 2000)
+  on conflict (task_id) do update set investigated = excluded.investigated, cleared = excluded.cleared, search_methods = excluded.search_methods,
     rejections = excluded.rejections, source = excluded.source, finished_at = now()
   returning * into s;
 
@@ -80,11 +82,12 @@ begin
     rev := board._create_task('manager', 'floor manager', jsonb_build_object(
       'project', (select slug from board.projects where id = t.project_id),
       'title', left('Review lead sourcing: 3 sessions in a row cleared no leads (' || r.title || ')', 200),
-      'description', format(E'Routine #%s ("%s") finished 3 sessions in a row with zero cleared leads: %s.\n\nRejection reasons across them: %s.\n\n'
+      'description', format(E'Routine #%s ("%s") finished 3 sessions in a row with zero cleared leads: %s.\n\nSearch methods used:\n%s\n\nRejection reasons across them: %s.\n\n'
         'Review where the sourcing looks and whether the search itself should change (sources, titles, lanes), and tell Fernando what you find. '
         'Do NOT loosen any eligibility rule, hold or exclusion, and never count or invent a lead that does not clear. Any rule change is Fernando''s decision.',
         r.id, r.title,
         (select string_agg(format('T-%s (%s investigated)', task_id, investigated), ', ' order by finished_at) from board.sourcing_sessions where task_id = any (last3)),
+        (select string_agg(format('- T-%s: %s', task_id, search_methods), E'\n' order by finished_at) from board.sourcing_sessions where task_id = any (last3)),
         coalesce((select string_agg(format('%s: %s', k, v), '; ') from (
            select k, sum(v::int) v from board.sourcing_sessions, jsonb_each_text(rejections) e(k, v) where task_id = any (last3) group by k order by 2 desc) q), 'none recorded')),
       'role_tag', 'supervisor', 'priority', 2, 'status', 'ready', 'assignee', sup), true);
@@ -193,11 +196,11 @@ begin
     return board._metrics(coalesce(nullif(p ->> 'days', '')::int, 7));
   when 'update', 'update_task' then
     -- Sourcing sessions may report their own counts on the finishing update.
-    if p ? 'leads_cleared' or p ? 'leads_investigated' or p ? 'rejection_reasons' then
+    if p ? 'leads_cleared' or p ? 'leads_investigated' or p ? 'rejection_reasons' or p ? 'search_methods' then
       perform set_config('board.sourcing_report', jsonb_strip_nulls(jsonb_build_object('leads_investigated', p -> 'leads_investigated',
-        'leads_cleared', p -> 'leads_cleared', 'rejection_reasons', p -> 'rejection_reasons'))::text, true);
+        'leads_cleared', p -> 'leads_cleared', 'rejection_reasons', p -> 'rejection_reasons', 'search_methods', p -> 'search_methods'))::text, true);
     end if;
-    r := board._agent_met(p_key, p_action, p - 'leads_investigated' - 'leads_cleared' - 'rejection_reasons', via);
+    r := board._agent_met(p_key, p_action, p - 'leads_investigated' - 'leads_cleared' - 'rejection_reasons' - 'search_methods', via);
     perform set_config('board.sourcing_report', '', true);
     return r;
   when 'claim', 'claim_task' then
