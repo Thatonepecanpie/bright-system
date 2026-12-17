@@ -60,6 +60,10 @@ GET  ${api}/files/read?project=shared&path=notes/plan.md        read (add &versi
 GET  ${api}/files/history?project=shared&path=notes/plan.md     list versions
 POST ${api}/files          {"project":"shared","path":"notes/plan.md","content":"...","note":"what changed"}
                            Saving an existing path makes a new version; nothing is lost. Up to 5 MB.
+                           Replacing an EXISTING file needs "expected_version" (the version you read). If someone saved
+                           since, you get HTTP 409 with the current version, and your text is kept as a conflict.
+                           One part only: "mode":"append" (+ optional "section":"## Holds") adds text, no version needed;
+                           "mode":"section","section":"## Holds" replaces that section (needs "expected_version").
                            Binary: "encoding":"base64" and "mime":"application/pdf" (etc.).
 POST ${api}/files/delete   {"project":"shared","path":"notes/plan.md"}   (creator, Supervisor or Fernando; goes to the trash)
 

@@ -159,7 +159,7 @@ async function downloadFile(name, content, encoding) {
 
 async function api(action, args = {}) {
   // A host can supply its own transport (the claude.ai build routes through the Supabase connector).
-  if (window.BOARD_TRANSPORT) return window.BOARD_TRANSPORT(action, args, token());
+  if (window.BOARD_TRANSPORT) return refusedWrite(await window.BOARD_TRANSPORT(action, args, token()));
   const r = await fetch(`${API}/owner/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}`, 'X-Board-Client': 'dashboard' },
@@ -169,6 +169,16 @@ async function api(action, args = {}) {
   if (!r.ok) {
     const err = new Error(data.error || `HTTP ${r.status}`);
     err.status = r.status;
+    throw err;
+  }
+  return refusedWrite(data);
+}
+
+// A file save the board refused (someone saved a newer version first) comes back as data, not an error.
+function refusedWrite(data) {
+  if (data && data.saved === false) {
+    const err = new Error(data.error || 'The file changed since you opened it. Reopen it and try again.');
+    err.status = 409;
     throw err;
   }
   return data;
@@ -1113,16 +1123,16 @@ async function openFile(id, version) {
         ${f.is_latest ? `<label for="file-note">What changed (optional)</label><input id="file-note" name="note">` : ''}
         <div class="actions">${f.is_latest ? '<button class="btn primary" value="save">Save new version</button>' : ''}${tools}</div></form>`,
       async (form) => {
-        await act(() => api('file_write', { project: f.project, path: f.path, content: form.content, encoding: 'utf8', mime: f.mime, note: form.note || '' }), 'Saved as a new version.');
+        await act(() => api('file_write', { project: f.project, path: f.path, content: form.content, encoding: 'utf8', mime: f.mime, note: form.note || '', expected_version: f.version }), 'Saved as a new version.');
       });
     } else if (isImageFile(f)) {
       openDialog(title, `${meta}<div class="file-preview"><img alt="${esc(f.path)}" src="${imageSrc(f)}"></div>
         <div class="actions">${tools}<button class="btn" type="button" id="replace-file">Replace</button></div>`);
-      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path }));
+      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path, expected_version: f.version }));
     } else {
       openDialog(title, `${meta}<p>This is a binary file. Download it to open it, or upload a replacement with the same name.</p>
         <div class="actions">${tools}<button class="btn" type="button" id="replace-file">Replace</button></div>`);
-      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path }));
+      $('#replace-file')?.addEventListener('click', () => pickUpload({ project: f.project, path: f.path, expected_version: f.version }));
     }
     $('[data-file-download]')?.addEventListener('click', () => downloadFile(f.path, f.content, f.encoding));
   } catch (e) { flash(e.message, 'error'); }

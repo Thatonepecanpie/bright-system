@@ -69,6 +69,8 @@ export async function handle(req, cfg) {
     }
     const r = await rpc(cfg, 'board_agent', { p_key: key, p_action: action, p_args: args, p_via: via(headers) });
     if (r.error) return asText ? text(r.status, `ERROR ${r.status}: ${r.error}`) : json(r.status, { error: r.error });
+    // A refused file write (version conflict) is returned as data so its conflict record survives; it is a 409.
+    if (r.data && r.data.saved === false) return json(409, r.data);
     return json(200, r.data);
   };
 
