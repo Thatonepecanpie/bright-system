@@ -85,6 +85,15 @@ export function briefingMarkdown(b, api, agentPage) {
     out.push(`Each copy is an ordinary task: finish it and mark it done; no new copy appears while the last one is open. Propose or change one: POST ${api}/routines {"project":"<slug>","title":"...","every":"once a day","description":"..."}`);
   }
 
+  if (b.suggestions) {
+    const sg = b.suggestions;
+    out.push('', '## Suggestion box');
+    out.push(`Ideas to improve the Company Floor itself go here, not in files or messages. ${sg.new_count} waiting for Fernando. Read them first so you do not repeat one: GET ${api}/suggestions. Suggest: POST ${api}/suggestions {"title":"...","description":"what it would do, in plain words","category":"functionality|efficiency|design|code","urgency":"high|medium|low"}`);
+    for (const s of sg.yours_decided || []) {
+      out.push(`- Your ${s.ref} "${s.title}": ${s.status}${s.decision_note ? ' · ' + s.decision_note : ''}${s.task_ref ? ' · task ' + s.task_ref : ''}`);
+    }
+  }
+
   if (b.profile) {
     out.push('', '## Your skill profile');
     out.push(`Skills: ${(b.profile.skills || []).join(', ') || 'none yet'} · Profile: ${b.profile.profile || 'empty'}`);
