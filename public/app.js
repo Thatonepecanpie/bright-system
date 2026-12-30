@@ -709,7 +709,84 @@ function viewSettings() {
       <div class="actions"><button class="btn" id="rotate-owner">Rotate my owner token</button><button class="btn danger" id="sign-out">Sign out on this device</button></div></div>`;
 }
 
-const VIEWS = { home: () => Home.view(), floor: viewFloor, board: viewBoard, files: viewFiles, vault: viewVault, wins: viewWins, projects: viewProjects, memory: viewMemory, messages: viewMessages, activity: viewActivity, settings: viewSettings };
+// ---------- suggestion box ----------
+// Ideas from any agent to improve the Floor itself. Only Fernando decides; an approved idea becomes a task.
+
+const SUG_URGENCY = { high: ['🔴', 'High'], medium: ['🟠', 'Medium'], low: ['⚪', 'Low'] };
+const SUG_CATEGORY = { functionality: 'Functionality', efficiency: 'Efficiency', design: 'Design & interface', code: 'Code' };
+const SUG_STATUS = { new: ['New', ''], approved: ['Approved', 'ok'], implemented: ['Implemented', 'ok'], rejected: ['Rejected', 'muted-pill'] };
+
+function sugCard(s) {
+  const [dot, urg] = SUG_URGENCY[s.urgency] || ['', s.urgency];
+  const [stLabel, stCls] = SUG_STATUS[s.status] || [s.status, ''];
+  let acts = '';
+  if (s.status === 'new') {
+    acts = `<button class="btn small primary" data-sug-decide="${s.id}|approved">✓ Approve</button>
+      <button class="btn small" data-sug-decide="${s.id}|rejected">✕ Reject</button>`;
+  } else if (s.status === 'approved') {
+    acts = (s.task_id
+      ? `<a href="#" class="btn small" data-task="${s.task_id}">Task ${esc(s.task_ref)} · ${esc(STATUS_LABEL[s.task_status] || s.task_status || '')}</a>`
+      : `<button class="btn small primary" data-sug-task="${s.id}">➜ Make it a task</button>`)
+      + `<button class="btn small" data-sug-decide="${s.id}|implemented">Mark implemented</button>
+         <button class="btn small" data-sug-decide="${s.id}|rejected">Reject</button>`;
+  } else {
+    acts = (s.task_id ? `<a href="#" class="btn small" data-task="${s.task_id}">Task ${esc(s.task_ref)}</a>` : '')
+      + `<button class="btn small" data-sug-decide="${s.id}|new">Reopen</button>`;
+  }
+  return `<article class="sug-card sug-${s.status}">
+    <div class="sug-top"><span class="sug-urg" title="Urgency">${dot} ${urg}</span>
+      <span class="pill">${esc(SUG_CATEGORY[s.category] || s.category)}</span>
+      <span class="pill ${stCls}">${stLabel}</span>
+      <span class="small muted">${esc(s.ref)}</span></div>
+    <h3>${esc(s.title)}</h3>
+    <p>${esc(s.description)}</p>
+    <p class="small muted">From ${esc(s.author_name)} · ${ago(s.created_at)}${s.decided_at ? ` · decided ${ago(s.decided_at)}` : ''}${s.decision_note ? ` · note: ${esc(s.decision_note)}` : ''}</p>
+    <div class="actions">${acts}</div></article>`;
+}
+
+function viewSuggestions() {
+  const all = state.snap.suggestions || [];
+  const f = state.sugFilter || '';
+  const count = (st) => all.filter((s) => s.status === st).length;
+  const chips = [['', `All (${all.length})`], ['new', `New (${count('new')})`], ['approved', `Approved (${count('approved')})`],
+    ['implemented', `Implemented (${count('implemented')})`], ['rejected', `Rejected (${count('rejected')})`]]
+    .map(([v, l]) => `<button class="btn small${v === f ? ' primary' : ''}" data-sug-filter="${v}">${l}</button>`).join('');
+  const list = all.filter((s) => !f || s.status === f);
+  return `${hint('Ideas from the team to improve the Floor itself: new features, speed, design and code. They are listed most urgent first, newest ideas at the top. Only you decide. <strong>Approve</strong> an idea, then <strong>Make it a task</strong> to put it on the board; when that task is done, the idea is marked implemented by itself.')}
+    <div class="actions" style="margin:0 0 .75rem">${chips}<button class="btn" id="new-suggestion">+ Suggest an idea</button></div>
+    ${list.length ? `<div class="sug-list">${list.map(sugCard).join('')}</div>` : '<div class="panel muted">No suggestions here.</div>'}`;
+}
+
+function suggestionTaskDialog(s) {
+  openDialog(`Make ${s.ref} a task`, `<form>
+    <div class="dialog-error error hidden"></div>
+    <p><strong>${esc(s.title)}</strong></p>
+    <p class="small muted">It goes on the board like any task, with priority from its urgency. When the task is done, ${esc(s.ref)} is marked implemented.</p>
+    <div class="row">
+      <div><label for="sg-project">Project</label><select id="sg-project" name="project">${options(activeProjects().map((p) => [p.slug, p.name]), (activeProjects().find((p) => p.slug === 'onboarding') || activeProjects()[0] || {}).slug)}</select></div>
+      <div><label for="sg-who">Who</label><select id="sg-who" name="assignee">${options([['', 'Let the Floor decide'], ...liveAgents().map((a) => [a.id, a.display_name])], 'claude')}</select></div>
+    </div>
+    <div class="actions"><button class="btn primary">Create the task</button></div></form>`,
+  async (form) => {
+    const r = await act(() => api('suggestion_to_task', { id: s.id, project: form.project, assignee: form.assignee || '' }));
+    if (r && r.task) flash(`➜ ${s.ref} is now task ${r.task.ref}.`);
+  });
+}
+
+function newSuggestionDialog() {
+  openDialog('Suggest an idea', `<form>
+    <div class="dialog-error error hidden"></div>
+    <label for="ns-title">Title</label><input id="ns-title" name="title" required maxlength="200">
+    <label for="ns-desc">What it would do (in plain words)</label><textarea id="ns-desc" name="description" rows="4" required></textarea>
+    <div class="row">
+      <div><label for="ns-cat">Category</label><select id="ns-cat" name="category">${options(Object.entries(SUG_CATEGORY), 'functionality')}</select></div>
+      <div><label for="ns-urg">Urgency</label><select id="ns-urg" name="urgency">${options([['high', 'High'], ['medium', 'Medium'], ['low', 'Low']], 'medium')}</select></div>
+    </div>
+    <div class="actions"><button class="btn primary">Add to the box</button></div></form>`,
+  async (form) => { await act(() => api('suggest', form), 'Added to the suggestion box.'); });
+}
+
+const VIEWS = { home: () => Home.view(), floor: viewFloor, board: viewBoard, files: viewFiles, vault: viewVault, wins: viewWins, projects: viewProjects, suggestions: viewSuggestions, memory: viewMemory, messages: viewMessages, activity: viewActivity, settings: viewSettings };
 
 function render() {
   if (!state.snap) return;
@@ -1272,7 +1349,7 @@ async function checkVersion() {
 
 document.addEventListener('click', async (ev) => {
   if (Home.click(ev)) return;
-  const el = ev.target.closest('[data-task], [data-gallery], [data-goto], [data-ping], [data-wake], [data-give], [data-edit-project], [data-new-assignment], [data-edit-assignment], [data-toggle-agent], [data-edit-agent], [data-correct-memory], [data-file], [data-file-history], [data-file-version], [data-file-restore], [data-file-delete], [data-undelete], [data-vault-edit], [data-vault-reveal], [data-vault-revoke], [data-copy-ping], [data-conflict], [data-achievement], [data-show-quiet], [data-sprite], [data-sched-approve], [data-sched-change], [data-sched-decline], [data-new-routine], [data-edit-routine], [data-routine-status], #run-manager, #save-manager, #brief-floor, #update-now, #new-task, #new-project, #new-agent, #new-memory, #new-message, #new-file, #upload-file, #new-cred, #run-sweep, #save-hours, #rotate-owner, #sign-out');
+  const el = ev.target.closest('[data-task], [data-gallery], [data-goto], [data-ping], [data-wake], [data-give], [data-edit-project], [data-new-assignment], [data-edit-assignment], [data-toggle-agent], [data-edit-agent], [data-correct-memory], [data-file], [data-file-history], [data-file-version], [data-file-restore], [data-file-delete], [data-undelete], [data-vault-edit], [data-vault-reveal], [data-vault-revoke], [data-copy-ping], [data-conflict], [data-achievement], [data-show-quiet], [data-sprite], [data-sched-approve], [data-sched-change], [data-sched-decline], [data-new-routine], [data-edit-routine], [data-routine-status], [data-sug-decide], [data-sug-task], [data-sug-filter], #new-suggestion, #run-manager, #save-manager, #brief-floor, #update-now, #new-task, #new-project, #new-agent, #new-memory, #new-message, #new-file, #upload-file, #new-cred, #run-sweep, #save-hours, #rotate-owner, #sign-out');
   if (!el) return;
   const d = el.dataset;
   if (el.tagName === 'A') ev.preventDefault();
@@ -1344,6 +1421,14 @@ document.addEventListener('click', async (ev) => {
   if (d.editProject) return projectDialog(state.snap.projects.find((p) => p.id === Number(d.editProject)));
   if (d.newAssignment) return assignmentDialog(d.newAssignment);
   if (d.editAssignment) { const [slug, agent] = d.editAssignment.split('|'); return assignmentDialog(slug, agent); }
+  if (d.sugDecide) {
+    const [id, status] = d.sugDecide.split('|');
+    const words = { approved: 'Approved.', rejected: 'Rejected.', implemented: 'Marked implemented.', new: 'Reopened.' };
+    return act(() => api('decide_suggestion', { id: Number(id), status }), words[status]).catch(() => {});
+  }
+  if (d.sugTask) return suggestionTaskDialog((state.snap.suggestions || []).find((s) => s.id === Number(d.sugTask)));
+  if ('sugFilter' in d) { state.sugFilter = d.sugFilter; return render(); }
+  if (el.id === 'new-suggestion') return newSuggestionDialog();
   if (d.newRoutine) return routineDialog({}, d.newRoutine);
   if (d.editRoutine) return routineDialog((state.snap.routines || []).find((r) => r.id === Number(d.editRoutine)));
   if (d.routineStatus) {

@@ -154,6 +154,8 @@ const Home = (() => {
         <h2>Needs you ${items.length ? `<span class="badge">${items.length}</span>` : ''}</h2>
         ${items.length ? `<div class="h-deck">${items.map(card).join('')}</div>` : '<div class="h-calm">Nothing waiting on you. ✨</div>'}
       </section>
+      ${(() => { const n = (state.snap.suggestions || []).filter((s) => s.status === 'new').length;
+        return n ? `<button class="h-btn h-sug" data-goto="suggestions">💡 Suggestion box · <strong>${n}</strong> new idea${n === 1 ? '' : 's'} from the team</button>` : ''; })()}
       <section class="h-sec"><h2>Team</h2><div class="h-team">${agents.map(tile).join('')}</div></section>
       ${latest ? `<section class="h-sec"><h2>Latest</h2><div class="h-feed">${latest}</div></section>` : ''}
     </div>`;
@@ -269,7 +271,7 @@ const Home = (() => {
   // The phone tab bar's "More": every other view as a big button.
   function navSheet() {
     const views = [['board', '🗂 Board'], ['files', '📁 Files'], ['vault', '🔐 Vault'], ['wins', '🏆 Wins'], ['projects', '👥 Projects & teams'],
-      ['memory', '🧠 Memory'], ['activity', '📜 Activity'], ['settings', '⚙️ Settings']];
+      ['suggestions', '💡 Suggestions'], ['memory', '🧠 Memory'], ['activity', '📜 Activity'], ['settings', '⚙️ Settings']];
     openDialog('Everything else', `<div class="h-big-acts grid">${views.map(([v, l]) => `<button class="h-btn" data-goto="${v}">${l}</button>`).join('')}</div>`);
   }
 
